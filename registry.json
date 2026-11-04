@@ -6,7 +6,7 @@
       "name": "OMC ZCode OAuth",
       "description": "Native ZCode provider for CLIProxyAPI with Z.ai/BigModel OAuth, powered by the Oh-My-CPA ecosystem. Features dual-portal login, model discovery, Anthropic Messages execution, Coding Plan and gift routing, and normalized quota.",
       "author": "Nolan Teh",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "repository": "https://github.com/WizisCool/omc-zcode-oauth",
       "logo": "https://raw.githubusercontent.com/WizisCool/omc-zcode-oauth/refs/heads/main/assets/logo.png",
       "homepage": "https://github.com/WizisCool/omc-zcode-oauth",
