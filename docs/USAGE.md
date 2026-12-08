@@ -228,10 +228,19 @@ MCP usage as an informational bucket, live and pending gift buckets, personal
 reset counts, remaining gift tokens, pending claims and server-time offset.
 Quota reads retain the credential's known subscription if an optional endpoint
 is unavailable. Manual reset is supported for personal Coding Plan credentials.
-The host's reset action rechecks quota and redeems one available, unexpired card.
-When both windows are exhausted it chooses the weekly card. Otherwise it chooses
-an exhausted 5-hour window. Cards with the earliest expiry are selected first.
-Each redemption carries a stable request ID and preserves the vendor grant type.
+The management panel lets the user choose a 5-hour or weekly reset and shows
+available card counts. It calls the authenticated plugin route with an explicit type:
+
+```text
+POST /v0/management/zcode/reset
+{"auth_index":"<auth index>","reset_type":"FIVE_HOUR"}
+```
+
+`reset_type` is required and accepts `FIVE_HOUR` or `WEEK`. The plugin redeems one
+available, unexpired card of exactly that type. No fallback to another type occurs.
+Cards with the earliest expiry are selected first. Each redemption carries a stable
+request ID and preserves the vendor grant type. The generic quota reset action
+retains automatic exhausted-window selection for existing API clients.
 Team and gift-only credentials require the vendor reset interface.
 
 ## Project access tokens

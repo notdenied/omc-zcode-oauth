@@ -41,40 +41,46 @@ func quotaReset(req pluginapi.QuotaResetRequest, sender httpSender) (pluginapi.Q
 	if c.KeyID != "" {
 		auth = strings.TrimPrefix(c.Business, "Bearer ")
 	}
-	raw, err := apiCall(sender, "GET", root+"/api/monitor/usage/quota/limit", auth, "", nil, nil)
-	if err != nil {
-		return pluginapi.QuotaResetResponse{}, fmt.Errorf("check quota before reset: %w", err)
+	kind, _ := req.Metadata["reset_type"].(string)
+	if kind != "" && kind != "FIVE_HOUR" && kind != "WEEK" {
+		return pluginapi.QuotaResetResponse{}, fmt.Errorf("invalid reset type; choose FIVE_HOUR or WEEK")
 	}
-	var quota struct {
-		Limits []struct {
-			Type       string `json:"type"`
-			Unit       int    `json:"unit"`
-			Percentage number `json:"percentage"`
-			Remaining  number `json:"remaining"`
-		} `json:"limits"`
-	}
-	if err = json.Unmarshal(raw, &quota); err != nil {
-		return pluginapi.QuotaResetResponse{}, fmt.Errorf("invalid quota response")
-	}
-	kind := ""
-	for _, q := range quota.Limits {
-		exhausted := q.Percentage.Known && q.Percentage.Value >= 100
-		if q.Type == "CREDIT_LIMIT" && q.Remaining.Known {
-			exhausted = q.Remaining.Value <= 0
-		}
-		if (q.Type != "TOKENS_LIMIT" && q.Type != "CREDIT_LIMIT") || !exhausted {
-			continue
-		}
-		if q.Unit == 6 {
-			kind = "WEEK"
-			break
-		}
-		if q.Unit == 3 {
-			kind = "FIVE_HOUR"
-		}
-	}
+	var raw json.RawMessage
 	if kind == "" {
-		return pluginapi.QuotaResetResponse{}, fmt.Errorf("neither the 5-hour nor weekly quota is exhausted; no reset card was used")
+		raw, err = apiCall(sender, "GET", root+"/api/monitor/usage/quota/limit", auth, "", nil, nil)
+		if err != nil {
+			return pluginapi.QuotaResetResponse{}, fmt.Errorf("check quota before reset: %w", err)
+		}
+		var quota struct {
+			Limits []struct {
+				Type       string `json:"type"`
+				Unit       int    `json:"unit"`
+				Percentage number `json:"percentage"`
+				Remaining  number `json:"remaining"`
+			} `json:"limits"`
+		}
+		if err = json.Unmarshal(raw, &quota); err != nil {
+			return pluginapi.QuotaResetResponse{}, fmt.Errorf("invalid quota response")
+		}
+		for _, q := range quota.Limits {
+			exhausted := q.Percentage.Known && q.Percentage.Value >= 100
+			if q.Type == "CREDIT_LIMIT" && q.Remaining.Known {
+				exhausted = q.Remaining.Value <= 0
+			}
+			if (q.Type != "TOKENS_LIMIT" && q.Type != "CREDIT_LIMIT") || !exhausted {
+				continue
+			}
+			if q.Unit == 6 {
+				kind = "WEEK"
+				break
+			}
+			if q.Unit == 3 {
+				kind = "FIVE_HOUR"
+			}
+		}
+		if kind == "" {
+			return pluginapi.QuotaResetResponse{}, fmt.Errorf("neither the 5-hour nor weekly quota is exhausted; no reset card was used")
+		}
 	}
 	if c.KeyID != "" {
 		return resetWithAccountSession(sender, c, kind)
