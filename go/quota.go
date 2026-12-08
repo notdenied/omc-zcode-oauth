@@ -150,6 +150,9 @@ func quotaFetch(req pluginapi.QuotaFetchRequest, sender httpSender) (pluginapi.Q
 		}
 
 	}
+	if end := subscriptionPeriodEnd(sender, c); end != nil {
+		out.Summary = append(out.Summary, *end)
+	}
 	if c.JWT != "" {
 		if balance, e := fetchBalance(sender, c); e == nil {
 			now := balance.now()

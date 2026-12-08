@@ -867,6 +867,8 @@ func TestQuotaNormalizedFixture(t *testing.T) {
 			return jsonReply(fmt.Sprintf(`{"limits":[{"type":"TOKENS_LIMIT","unit":3,"number":5,"percentage":20,"nextResetTime":%d},{"type":"TOKENS_LIMIT","unit":6,"number":1,"percentage":60},{"type":"TIME_LIMIT","unit":5,"number":1,"percentage":25}]}`, (now+3600)*1000)), nil
 		case strings.Contains(r.URL, "customer-package-reset/list"):
 			return jsonReply(`{"fiveHourResets":[{"available":true},{"available":false}],"weekResets":[{"available":true}]}`), nil
+		case strings.Contains(r.URL, "/api/biz/subscription/list"):
+			return jsonReply(`[{"status":"VALID","productName":"Coding Pro","nextRenewTime":"2026-12-12","inCurrentPeriod":true}]`), nil
 		case strings.Contains(r.URL, "billing/balance"):
 			return jsonReply(fixtureBalance(now)), nil
 		case strings.Contains(r.URL, "billing/preview"):
