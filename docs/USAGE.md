@@ -216,7 +216,16 @@ pass that check, and a gift request never falls back to paid traffic.
 
 ## Quota
 
-`GET /v0/management/quota/providers` lists `zcode`. Fetch a credential's quota:
+On the v8 management API, fetch quota through the installed plugin:
+
+```text
+POST /v8/management/plugins/omc-zcode-oauth/quota
+{"auth_index":"<auth index>"}
+```
+
+All management requests require the server's management authentication.
+For legacy clients, `GET /v0/management/quota/providers` lists `zcode`, and
+quota can also be fetched through:
 
 ```text
 POST /v0/management/quota/fetch
@@ -226,6 +235,12 @@ POST /v0/management/quota/fetch
 The response contains the subscription, 5-hour and weekly Coding Plan windows,
 MCP usage as an informational bucket, live and pending gift buckets, personal
 reset counts, remaining gift tokens, pending claims and server-time offset.
+When available, the summary also includes `subscription_period_end`, labeled
+`Paid through`, with `format: "date"`. Its numeric value encodes the UTC calendar
+date as Unix seconds; clients should format it as a date in UTC. It represents
+the current plan's `nextRenewTime`, not the OAuth token expiry or a quota reset.
+The vendor's `valid` range can refer to the next billing period. Missing or invalid
+dates are omitted, and subscription lookup failures do not fail quota reads.
 Quota reads retain the credential's known subscription if an optional endpoint
 is unavailable. Manual reset is supported for personal Coding Plan credentials.
 The management panel lets the user choose a 5-hour or weekly reset and shows
