@@ -98,7 +98,7 @@ func quotaFetch(req pluginapi.QuotaFetchRequest, sender httpSender) (pluginapi.Q
 					fraction := clamp(1 - limit.Percentage.Value/100)
 					if limit.Type == "CREDIT_LIMIT" && limit.Total.Known && limit.Total.Value > 0 && limit.Remaining.Known {
 						fraction = clamp(limit.Remaining.Value / limit.Total.Value)
-						desc = formatAmount(limit.Remaining.Value) + " / " + formatAmount(limit.Total.Value) + " credits left"
+						desc = name + ": " + formatAmount(limit.Remaining.Value) + " / " + formatAmount(limit.Total.Value) + " credits left"
 					}
 					group.Buckets = append(group.Buckets, pluginapi.QuotaBucket{Window: name, RemainingFraction: fraction, ResetTime: reset, Description: desc})
 				}

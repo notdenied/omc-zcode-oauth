@@ -220,8 +220,8 @@ func TestCreditQuotaWindowsUseExactRemainingCredits(t *testing.T) {
 		name, desc string
 		fraction   float64
 	}{
-		{"5h", "8,670 / 12,000 credits left", 8670.0 / 12000},
-		{"Weekly", "24,743 / 60,000 credits left", 24743.0 / 60000},
+		{"5h", "5h: 8,670 / 12,000 credits left", 8670.0 / 12000},
+		{"Weekly", "Weekly: 24,743 / 60,000 credits left", 24743.0 / 60000},
 	} {
 		got := q.Groups[0].Buckets[i]
 		if got.Window != want.name || got.Description != want.desc || got.RemainingFraction != want.fraction || got.ResetTime == "" {
