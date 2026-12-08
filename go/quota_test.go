@@ -201,3 +201,31 @@ func TestFormatAmountWritesGiftCounts(t *testing.T) {
 		}
 	}
 }
+
+func TestCreditQuotaWindowsUseExactRemainingCredits(t *testing.T) {
+	sender := &fakeSender{reply: func(r pluginapi.HTTPRequest) (pluginapi.HTTPResponse, error) {
+		if strings.Contains(r.URL, "/usage/quota/limit") {
+			return jsonReply(`{"limits":[{"type":"CREDIT_LIMIT","unit":3,"number":5,"usage":12000,"currentValue":3329,"remaining":8670,"percentage":27,"nextResetTime":1796761297261},{"type":"CREDIT_LIMIT","unit":6,"number":1,"usage":60000,"currentValue":35256,"remaining":24743,"percentage":58,"nextResetTime":1797295579999}]}`), nil
+		}
+		return jsonReply(`{"fiveHourResets":[],"weekResets":[]}`), nil
+	}}
+	q, err := quotaFetch(pluginapi.QuotaFetchRequest{StorageJSON: storage(credential{Site: "zai", Device: "synthetic-device", Key: "synthetic-key"})}, sender)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(q.Groups) != 1 || len(q.Groups[0].Buckets) != 2 {
+		t.Fatalf("missing credit windows: %+v", q.Groups)
+	}
+	for i, want := range []struct {
+		name, desc string
+		fraction   float64
+	}{
+		{"5h", "8,670 / 12,000 credits left", 8670.0 / 12000},
+		{"Weekly", "24,743 / 60,000 credits left", 24743.0 / 60000},
+	} {
+		got := q.Groups[0].Buckets[i]
+		if got.Window != want.name || got.Description != want.desc || got.RemainingFraction != want.fraction || got.ResetTime == "" {
+			t.Fatalf("incorrect credit bucket: %+v", got)
+		}
+	}
+}

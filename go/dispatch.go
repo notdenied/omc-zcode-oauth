@@ -8,7 +8,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
-var pluginVersion = "0.2.5"
+var pluginVersion = "0.2.6"
 
 type rpcAuthStart struct {
 	pluginapi.AuthLoginStartRequest
@@ -24,6 +24,10 @@ type rpcModel struct {
 }
 type rpcQuota struct {
 	pluginapi.QuotaFetchRequest
+	CallbackID string `json:"host_callback_id"`
+}
+type rpcReset struct {
+	pluginapi.QuotaResetRequest
 	CallbackID string `json:"host_callback_id"`
 }
 type rpcManagement struct {
@@ -145,7 +149,12 @@ func handleMethod(method string, raw []byte) (any, error) {
 		setAuthDir(r.Host.AuthDir)
 		return quotaFetch(r.QuotaFetchRequest, cpaSender{})
 	case "quota.reset":
-		return quotaReset(), nil
+		var r rpcReset
+		if err := unmarshal(raw, &r); err != nil {
+			return nil, err
+		}
+		setAuthDir(r.Host.AuthDir)
+		return quotaReset(r.QuotaResetRequest, cpaSender{callbackID: r.CallbackID})
 	case "executor.execute":
 		var r rpcExecution
 		if err := unmarshal(raw, &r); err != nil {

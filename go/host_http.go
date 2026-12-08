@@ -55,9 +55,10 @@ func apiCall(sender httpSender, method, target, auth, device string, extra http.
 		return nil, err
 	}
 	var env struct {
-		Code json.RawMessage `json:"code"`
-		Msg  string          `json:"msg"`
-		Data json.RawMessage `json:"data"`
+		Success *bool           `json:"success"`
+		Code    json.RawMessage `json:"code"`
+		Msg     string          `json:"msg"`
+		Data    json.RawMessage `json:"data"`
 	}
 	if json.Unmarshal(resp.Body, &env) != nil {
 		return nil, &apiError{Status: resp.StatusCode, Message: "non-JSON upstream response"}
@@ -68,7 +69,7 @@ func apiCall(sender httpSender, method, target, auth, device string, extra http.
 			code = string(env.Code)
 		}
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 || (code != "" && code != "0" && code != "200") {
+	if (env.Success != nil && !*env.Success) || resp.StatusCode < 200 || resp.StatusCode >= 300 || (code != "" && code != "0" && code != "200") {
 		return nil, &apiError{Status: resp.StatusCode, Code: code, Message: env.Msg}
 	}
 	return env.Data, nil

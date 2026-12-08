@@ -132,6 +132,9 @@ func prepareRequest(req pluginapi.ExecutorRequest, sender httpSender) (requestPl
 	if err != nil {
 		return plan, pluginabi.NewError("invalid_auth", "invalid ZCode credential", 401)
 	}
+	if err := resolveProjectToken(sender, &c); err != nil {
+		return plan, err
+	}
 	blocked, err := blockedAccount(c, req.AuthID)
 	if err != nil {
 		return plan, pluginabi.NewError("risk_store_unavailable", "cannot check ZCode account risk state", 503)

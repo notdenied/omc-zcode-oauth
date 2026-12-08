@@ -1,0 +1,181 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
+)
+
+var resetMu sync.Mutex
+
+type resetCard struct {
+	ID         json.RawMessage `json:"recordId"`
+	GrantType  string          `json:"grantType"`
+	Available  bool            `json:"available"`
+	ExpireTime string          `json:"expireTime"`
+}
+
+// A manual reset consumes one card. Serialize the quota check and redemption so
+// two clicks cannot consume two cards for the same exhausted window.
+func quotaReset(req pluginapi.QuotaResetRequest, sender httpSender) (pluginapi.QuotaResetResponse, error) {
+	resetMu.Lock()
+	defer resetMu.Unlock()
+	c, err := readCredential(req.StorageJSON)
+	if err != nil {
+		return pluginapi.QuotaResetResponse{}, err
+	}
+	if c.Key == "" || c.Org != "" || c.Project != "" {
+		return pluginapi.QuotaResetResponse{}, fmt.Errorf("manual resets require a personal Coding Plan credential")
+	}
+	root := c.root()
+	if c.Site == "bigmodel" {
+		root = "https://open.bigmodel.cn"
+	}
+	auth := c.Key
+	if c.KeyID != "" {
+		auth = strings.TrimPrefix(c.Business, "Bearer ")
+	}
+	raw, err := apiCall(sender, "GET", root+"/api/monitor/usage/quota/limit", auth, "", nil, nil)
+	if err != nil {
+		return pluginapi.QuotaResetResponse{}, fmt.Errorf("check quota before reset: %w", err)
+	}
+	var quota struct {
+		Limits []struct {
+			Type       string `json:"type"`
+			Unit       int    `json:"unit"`
+			Percentage number `json:"percentage"`
+			Remaining  number `json:"remaining"`
+		} `json:"limits"`
+	}
+	if err = json.Unmarshal(raw, &quota); err != nil {
+		return pluginapi.QuotaResetResponse{}, fmt.Errorf("invalid quota response")
+	}
+	kind := ""
+	for _, q := range quota.Limits {
+		exhausted := q.Percentage.Known && q.Percentage.Value >= 100
+		if q.Type == "CREDIT_LIMIT" && q.Remaining.Known {
+			exhausted = q.Remaining.Value <= 0
+		}
+		if (q.Type != "TOKENS_LIMIT" && q.Type != "CREDIT_LIMIT") || !exhausted {
+			continue
+		}
+		if q.Unit == 6 {
+			kind = "WEEK"
+			break
+		}
+		if q.Unit == 3 {
+			kind = "FIVE_HOUR"
+		}
+	}
+	if kind == "" {
+		return pluginapi.QuotaResetResponse{}, fmt.Errorf("neither the 5-hour nor weekly quota is exhausted; no reset card was used")
+	}
+	if c.KeyID != "" {
+		return resetWithAccountSession(sender, c, kind)
+	}
+	raw, err = apiCall(sender, "GET", root+"/api/biz/customer-package-reset/list?targetType=PERSONAL", c.Key, "", nil, nil)
+	if err != nil {
+		return pluginapi.QuotaResetResponse{}, fmt.Errorf("list reset cards: %w", err)
+	}
+	var cards struct {
+		Five []resetCard `json:"fiveHourResets"`
+		Week []resetCard `json:"weekResets"`
+	}
+	if err = json.Unmarshal(raw, &cards); err != nil {
+		return pluginapi.QuotaResetResponse{}, fmt.Errorf("invalid reset card response")
+	}
+	available := cards.Five
+	if kind == "WEEK" {
+		available = cards.Week
+	}
+	var chosen *resetCard
+	for i := range available {
+		card := &available[i]
+		if !card.Available || len(card.ID) == 0 || string(card.ID) == "null" || string(card.ID) == `""` {
+			continue
+		}
+		expiry, parseErr := time.ParseInLocation("2006-01-02 15:04:05", card.ExpireTime, time.FixedZone("UTC+8", 8*3600))
+		if parseErr != nil || !expiry.After(time.Now()) {
+			continue
+		}
+		if chosen == nil || card.ExpireTime < chosen.ExpireTime {
+			chosen = card
+		}
+	}
+	if chosen == nil {
+		return pluginapi.QuotaResetResponse{}, fmt.Errorf("no available %s reset card", kind)
+	}
+	digest := sha256.Sum256([]byte(c.Site + "\x00" + c.Key + "\x00" + kind + "\x00" + string(chosen.ID)))
+	requestID := fmt.Sprintf("%x-%x-%x-%x-%x", digest[:4], digest[4:6], digest[6:8], digest[8:10], digest[10:16])
+	grant := chosen.GrantType
+	if grant == "" {
+		grant = "GLOBAL"
+	}
+	_, err = apiCall(sender, "POST", root+"/api/biz/customer-package-reset/use", c.Key, "", nil, map[string]any{
+		"targetType": "PERSONAL", "resetType": kind, "recordId": chosen.ID, "grantType": grant, "requestId": requestID,
+	})
+	if err != nil {
+		return pluginapi.QuotaResetResponse{}, fmt.Errorf("redeem reset card: %w; refresh quota before retrying", err)
+	}
+	return pluginapi.QuotaResetResponse{Success: true, Message: strings.ReplaceAll(kind, "_", " ") + " quota reset"}, nil
+}
+
+// Current ZCode sessions redeem through the account API without exporting a
+// permanent project secret. The backend chooses the oldest available card.
+func resetWithAccountSession(sender httpSender, c credential, kind string) (pluginapi.QuotaResetResponse, error) {
+	if c.JWT == "" || c.Business == "" {
+		return pluginapi.QuotaResetResponse{}, fmt.Errorf("ZCode account session required; sign in again")
+	}
+	headers := mapHeadersForAccountReset(c)
+	endpoint := zcodeRoot + "/api/v1/coding-plan/reset"
+	raw, err := apiCall(sender, "GET", endpoint+"/status", "Bearer "+c.JWT, c.Device, headers, nil)
+	if err != nil {
+		return pluginapi.QuotaResetResponse{}, fmt.Errorf("read account reset status: %w", err)
+	}
+	var status struct {
+		Five []struct {
+			Expires float64 `json:"expire_at"`
+		} `json:"available_five_hour_resets"`
+		Week []struct {
+			Expires float64 `json:"expire_at"`
+		} `json:"available_week_resets"`
+	}
+	if json.Unmarshal(raw, &status) != nil {
+		return pluginapi.QuotaResetResponse{}, fmt.Errorf("invalid account reset status")
+	}
+	cards := status.Five
+	if kind == "WEEK" {
+		cards = status.Week
+	}
+	expiry := float64(0)
+	for _, card := range cards {
+		if card.Expires > float64(time.Now().Unix()) && (expiry == 0 || card.Expires < expiry) {
+			expiry = card.Expires
+		}
+	}
+	if expiry == 0 {
+		return pluginapi.QuotaResetResponse{}, fmt.Errorf("no available %s reset card", kind)
+	}
+	digest := sha256.Sum256([]byte(c.UID + "\x00" + c.JWT + "\x00" + kind + fmt.Sprint(expiry)))
+	raw, err = apiCall(sender, "POST", endpoint+"/use", "Bearer "+c.JWT, c.Device, headers, map[string]any{"reset_type": kind, "idempotency_key": fmt.Sprintf("%x", digest[:])})
+	if err != nil {
+		return pluginapi.QuotaResetResponse{}, fmt.Errorf("redeem account reset card: %w; refresh quota before retrying", err)
+	}
+	var result struct {
+		Used bool `json:"used"`
+	}
+	if json.Unmarshal(raw, &result) != nil || !result.Used {
+		return pluginapi.QuotaResetResponse{}, fmt.Errorf("account reset was not confirmed")
+	}
+	return pluginapi.QuotaResetResponse{Success: true, Message: kind + " quota reset"}, nil
+}
+
+func mapHeadersForAccountReset(c credential) http.Header {
+	return http.Header{"X-Bigmodel-Authorization": {strings.TrimPrefix(c.Business, "Bearer ")}, "Bigmodel-Target-Type": {"PERSONAL"}}
+}

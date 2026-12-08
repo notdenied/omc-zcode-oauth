@@ -227,7 +227,23 @@ The response contains the subscription, 5-hour and weekly Coding Plan windows,
 MCP usage as an informational bucket, live and pending gift buckets, personal
 reset counts, remaining gift tokens, pending claims and server-time offset.
 Quota reads retain the credential's known subscription if an optional endpoint
-is unavailable. Resets stay on the vendor website.
+is unavailable. Manual reset is supported for personal Coding Plan credentials.
+The host's reset action rechecks quota and redeems one available, unexpired card.
+When both windows are exhausted it chooses the weekly card. Otherwise it chooses
+an exhausted 5-hour window. Cards with the earliest expiry are selected first.
+Each redemption carries a stable request ID and preserves the vendor grant type.
+Team and gift-only credentials require the vendor reset interface.
+
+## Project access tokens
+
+If copying a project's secret key is forbidden (HTTP 403), sign-in requests a
+short-lived project access token using the account session. The credential
+retains its project location and business session so model requests and quota
+reads can refresh the token before expiry. Concurrent refreshes share an
+in-memory cache. Existing credentials with permanent API keys remain supported.
+
+Coding Plan windows accept both `TOKENS_LIMIT` and `CREDIT_LIMIT` responses.
+Credit-based windows show exact remaining credits and the provider reset time.
 
 ## Error handling
 
