@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
@@ -113,5 +114,16 @@ func TestCreditQuotaResetRecognizesZeroRemaining(t *testing.T) {
 	_, err := quotaReset(pluginapi.QuotaResetRequest{StorageJSON: storage(credential{Site: "zai", Device: "synthetic-device", Key: "synthetic-key"})}, sender)
 	if err == nil || !strings.Contains(err.Error(), "no available FIVE_HOUR reset card") {
 		t.Fatalf("credit exhaustion was not recognized: %v", err)
+	}
+}
+
+func TestResetCardCountsMatchRedemptionEligibility(t *testing.T) {
+	now := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	cards := []resetCard{{ID: []byte(`1`), Available: true, ExpireTime: "2099-01-01 00:00:00"}, {ID: []byte(`2`), Available: true, ExpireTime: "2020-01-01 00:00:00"}, {ID: []byte(`3`), Available: true, ExpireTime: "invalid"}, {Available: true, ExpireTime: "2099-01-01 00:00:00"}}
+	if got := usableResetCards(cards, now); got != 1 {
+		t.Fatalf("usable cards=%d", got)
+	}
+	if got := usableAccountResetCards([]accountResetCard{{Expires: float64(now.Add(time.Hour).Unix())}, {Expires: float64(now.Add(-time.Hour).Unix())}, {}}, now); got != 1 {
+		t.Fatalf("usable account cards=%d", got)
 	}
 }

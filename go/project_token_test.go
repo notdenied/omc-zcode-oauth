@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -52,5 +54,67 @@ func TestExpiredProjectTokenRefreshIsCached(t *testing.T) {
 	}
 	if calls != 1 || c.Key != "renewed" || original.Key != "renewed" {
 		t.Fatal("refresh was not shared")
+	}
+}
+
+func TestProjectTokenStallDoesNotBlockOtherCredentials(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	slowDone := make(chan error, 1)
+	defer func() {
+		close(release)
+		if err := <-slowDone; err != nil {
+			t.Error(err)
+		}
+	}()
+	var calls atomic.Int32
+	sender := &fakeSender{reply: func(r pluginapi.HTTPRequest) (pluginapi.HTTPResponse, error) {
+		if strings.Contains(r.URL, "/slow/") {
+			if calls.Add(1) == 1 {
+				close(started)
+			}
+			<-release
+		}
+		return jsonReply(`{"accessToken":"renewed","expiresIn":3600}`), nil
+	}}
+	credentialFor := func(id string) credential {
+		return credential{Site: "zai", Business: "parallel-test", KeyOrg: "org", KeyProject: "project", KeyID: id, KeyExpires: 1}
+	}
+	go func() { c := credentialFor("slow"); slowDone <- resolveProjectToken(sender, &c) }()
+	<-started
+	fastDone := make(chan error, 1)
+	go func() { c := credentialFor("fast"); fastDone <- resolveProjectToken(sender, &c) }()
+	select {
+	case err := <-fastDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("unrelated credential waited for stalled refresh")
+	}
+}
+
+func TestConcurrentProjectTokenRefreshIsShared(t *testing.T) {
+	var calls atomic.Int32
+	sender := &fakeSender{reply: func(r pluginapi.HTTPRequest) (pluginapi.HTTPResponse, error) {
+		calls.Add(1)
+		return jsonReply(`{"accessToken":"shared","expiresIn":3600}`), nil
+	}}
+	var workers sync.WaitGroup
+	for range 10 {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			c := credential{Site: "zai", Business: "concurrent-shared", KeyOrg: "org", KeyProject: "project", KeyID: "id", KeyExpires: 1}
+			if err := resolveProjectToken(sender, &c); err != nil {
+				t.Error(err)
+			}
+			if c.Key != "shared" {
+				t.Error("wrong shared token")
+			}
+		}()
+	}
+	workers.Wait()
+	if calls.Load() != 1 {
+		t.Fatalf("refresh calls=%d want 1", calls.Load())
 	}
 }

@@ -21,8 +21,40 @@ type resetCard struct {
 	ExpireTime string          `json:"expireTime"`
 }
 
-// A manual reset consumes one card. Serialize the quota check and redemption so
-// two clicks cannot consume two cards for the same exhausted window.
+type accountResetCard struct {
+	Expires float64 `json:"expire_at"`
+}
+
+func resetCardUsable(card resetCard, now time.Time) bool {
+	if !card.Available || len(card.ID) == 0 || string(card.ID) == "null" || string(card.ID) == `""` {
+		return false
+	}
+	expiry, err := time.ParseInLocation("2006-01-02 15:04:05", card.ExpireTime, time.FixedZone("UTC+8", 8*3600))
+	return err == nil && expiry.After(now)
+}
+
+func usableResetCards(cards []resetCard, now time.Time) int {
+	count := 0
+	for _, card := range cards {
+		if resetCardUsable(card, now) {
+			count++
+		}
+	}
+	return count
+}
+
+func usableAccountResetCards(cards []accountResetCard, now time.Time) int {
+	count := 0
+	for _, card := range cards {
+		if card.Expires > float64(now.Unix()) {
+			count++
+		}
+	}
+	return count
+}
+
+// A manual reset consumes one card. Serialize quota checks and redemption;
+// retries of the same selected card use its stable vendor idempotency key.
 func quotaReset(req pluginapi.QuotaResetRequest, sender httpSender) (pluginapi.QuotaResetResponse, error) {
 	resetMu.Lock()
 	defer resetMu.Unlock()
@@ -103,11 +135,7 @@ func quotaReset(req pluginapi.QuotaResetRequest, sender httpSender) (pluginapi.Q
 	var chosen *resetCard
 	for i := range available {
 		card := &available[i]
-		if !card.Available || len(card.ID) == 0 || string(card.ID) == "null" || string(card.ID) == `""` {
-			continue
-		}
-		expiry, parseErr := time.ParseInLocation("2006-01-02 15:04:05", card.ExpireTime, time.FixedZone("UTC+8", 8*3600))
-		if parseErr != nil || !expiry.After(time.Now()) {
+		if !resetCardUsable(*card, time.Now()) {
 			continue
 		}
 		if chosen == nil || card.ExpireTime < chosen.ExpireTime {
@@ -145,12 +173,8 @@ func resetWithAccountSession(sender httpSender, c credential, kind string) (plug
 		return pluginapi.QuotaResetResponse{}, fmt.Errorf("read account reset status: %w", err)
 	}
 	var status struct {
-		Five []struct {
-			Expires float64 `json:"expire_at"`
-		} `json:"available_five_hour_resets"`
-		Week []struct {
-			Expires float64 `json:"expire_at"`
-		} `json:"available_week_resets"`
+		Five []accountResetCard `json:"available_five_hour_resets"`
+		Week []accountResetCard `json:"available_week_resets"`
 	}
 	if json.Unmarshal(raw, &status) != nil {
 		return pluginapi.QuotaResetResponse{}, fmt.Errorf("invalid account reset status")

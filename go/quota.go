@@ -113,26 +113,12 @@ func quotaFetch(req pluginapi.QuotaFetchRequest, sender httpSender) (pluginapi.Q
 			}
 			if raw, e := apiCall(sender, "GET", resetRoot+"/api/biz/customer-package-reset/list?targetType=PERSONAL", c.Key, "", nil, nil); e == nil {
 				var d struct {
-					Five []struct {
-						Available bool `json:"available"`
-					} `json:"fiveHourResets"`
-					Weekly []struct {
-						Available bool `json:"available"`
-					} `json:"weekResets"`
+					Five   []resetCard `json:"fiveHourResets"`
+					Weekly []resetCard `json:"weekResets"`
 				}
 				if json.Unmarshal(raw, &d) == nil {
-					f, w := 0, 0
-					for _, x := range d.Five {
-						if x.Available {
-							f++
-						}
-					}
-					for _, x := range d.Weekly {
-						if x.Available {
-							w++
-						}
-					}
-					out.Summary = append(out.Summary, metric("five_hour_resets", "5h resets", "", float64(f)), metric("weekly_resets", "Weekly resets", "", float64(w)))
+					now := time.Now()
+					out.Summary = append(out.Summary, metric("five_hour_resets", "5h resets", "", float64(usableResetCards(d.Five, now))), metric("weekly_resets", "Weekly resets", "", float64(usableResetCards(d.Weekly, now))))
 				}
 			}
 		}
@@ -140,11 +126,11 @@ func quotaFetch(req pluginapi.QuotaFetchRequest, sender httpSender) (pluginapi.Q
 			h := mapHeadersForAccountReset(c)
 			if raw, e := apiCall(sender, "GET", zcodeRoot+"/api/v1/coding-plan/reset/status", "Bearer "+c.JWT, c.Device, h, nil); e == nil {
 				var status struct {
-					Five []json.RawMessage `json:"available_five_hour_resets"`
-					Week []json.RawMessage `json:"available_week_resets"`
+					Five []accountResetCard `json:"available_five_hour_resets"`
+					Week []accountResetCard `json:"available_week_resets"`
 				}
 				if json.Unmarshal(raw, &status) == nil {
-					out.Summary = append(out.Summary, metric("five_hour_resets", "5h resets", "", float64(len(status.Five))), metric("weekly_resets", "Weekly resets", "", float64(len(status.Week))))
+					out.Summary = append(out.Summary, metric("five_hour_resets", "5h resets", "", float64(usableAccountResetCards(status.Five, time.Now()))), metric("weekly_resets", "Weekly resets", "", float64(usableAccountResetCards(status.Week, time.Now()))))
 				}
 			}
 		}

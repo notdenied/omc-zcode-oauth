@@ -252,7 +252,8 @@ POST /v0/management/zcode/reset
 ```
 
 `reset_type` is required and accepts `FIVE_HOUR` or `WEEK`. The plugin redeems one
-available, unexpired card of exactly that type. No fallback to another type occurs.
+available, unexpired card of exactly that type. Displayed card counts use the same
+eligibility checks as redemption. No fallback to another type occurs.
 Cards with the earliest expiry are selected first. Each redemption carries a stable
 request ID and preserves the vendor grant type. The generic quota reset action
 retains automatic exhausted-window selection for existing API clients.
@@ -264,7 +265,8 @@ If copying a project's secret key is forbidden (HTTP 403), sign-in requests a
 short-lived project access token using the account session. The credential
 retains its project location and business session so model requests and quota
 reads can refresh the token before expiry. Concurrent refreshes share an
-in-memory cache. Existing credentials with permanent API keys remain supported.
+in-memory cache per credential, so a stalled refresh does not block unrelated
+accounts. Existing credentials with permanent API keys remain supported.
 
 Coding Plan windows accept both `TOKENS_LIMIT` and `CREDIT_LIMIT` responses.
 Credit-based windows show exact remaining credits and the provider reset time.
