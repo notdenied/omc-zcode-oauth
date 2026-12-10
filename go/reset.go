@@ -25,6 +25,15 @@ type accountResetCard struct {
 	Expires float64 `json:"expire_at"`
 }
 
+// ZCode account reset timestamps are Unix milliseconds. Accept legacy seconds
+// as well, but compare all availability decisions in the same unit.
+func accountResetExpiry(card accountResetCard) float64 {
+	if card.Expires >= 1e11 {
+		return card.Expires / 1000
+	}
+	return card.Expires
+}
+
 func resetCardUsable(card resetCard, now time.Time) bool {
 	if !card.Available || len(card.ID) == 0 || string(card.ID) == "null" || string(card.ID) == `""` {
 		return false
@@ -46,7 +55,7 @@ func usableResetCards(cards []resetCard, now time.Time) int {
 func usableAccountResetCards(cards []accountResetCard, now time.Time) int {
 	count := 0
 	for _, card := range cards {
-		if card.Expires > float64(now.Unix()) {
+		if accountResetExpiry(card) > float64(now.Unix()) {
 			count++
 		}
 	}
@@ -173,8 +182,14 @@ func resetWithAccountSession(sender httpSender, c credential, kind string) (plug
 		return pluginapi.QuotaResetResponse{}, fmt.Errorf("read account reset status: %w", err)
 	}
 	var status struct {
-		Five []accountResetCard `json:"available_five_hour_resets"`
-		Week []accountResetCard `json:"available_week_resets"`
+		Five       []accountResetCard `json:"available_five_hour_resets"`
+		Week       []accountResetCard `json:"available_week_resets"`
+		LatestFive *struct {
+			UsedAt float64 `json:"used_at"`
+		} `json:"latest_five_hour_reset_history"`
+		LatestWeek *struct {
+			UsedAt float64 `json:"used_at"`
+		} `json:"latest_week_reset_history"`
 	}
 	if json.Unmarshal(raw, &status) != nil {
 		return pluginapi.QuotaResetResponse{}, fmt.Errorf("invalid account reset status")
@@ -185,15 +200,22 @@ func resetWithAccountSession(sender httpSender, c credential, kind string) (plug
 	}
 	expiry := float64(0)
 	for _, card := range cards {
-		if card.Expires > float64(time.Now().Unix()) && (expiry == 0 || card.Expires < expiry) {
-			expiry = card.Expires
+		if value := accountResetExpiry(card); value > float64(time.Now().Unix()) && (expiry == 0 || value < expiry) {
+			expiry = value
 		}
 	}
 	if expiry == 0 {
 		return pluginapi.QuotaResetResponse{}, fmt.Errorf("no available %s reset card", kind)
 	}
-	digest := sha256.Sum256([]byte(c.UID + "\x00" + c.JWT + "\x00" + kind + fmt.Sprint(expiry)))
-	raw, err = apiCall(sender, "POST", endpoint+"/use", "Bearer "+c.JWT, c.Device, headers, map[string]any{"reset_type": kind, "idempotency_key": fmt.Sprintf("%x", digest[:])})
+	lastUsed := float64(0)
+	if kind == "WEEK" && status.LatestWeek != nil {
+		lastUsed = status.LatestWeek.UsedAt
+	}
+	if kind == "FIVE_HOUR" && status.LatestFive != nil {
+		lastUsed = status.LatestFive.UsedAt
+	}
+	requestID := accountResetRequestID(c, kind, expiry, lastUsed)
+	raw, err = apiCall(sender, "POST", endpoint+"/use", "Bearer "+c.JWT, c.Device, headers, map[string]any{"reset_type": kind, "idempotency_key": requestID})
 	if err != nil {
 		return pluginapi.QuotaResetResponse{}, fmt.Errorf("redeem account reset card: %w; refresh quota before retrying", err)
 	}
@@ -208,4 +230,14 @@ func resetWithAccountSession(sender httpSender, c credential, kind string) (plug
 
 func mapHeadersForAccountReset(c credential) http.Header {
 	return http.Header{"X-Bigmodel-Authorization": {strings.TrimPrefix(c.Business, "Bearer ")}, "Bigmodel-Target-Type": {"PERSONAL"}}
+}
+
+// The account endpoint expects a UUID, as sent by the official client, rather
+// than a 64-character hexadecimal digest. History disambiguates cards with the
+// same expiry; a JWT refresh must not change an outstanding redemption key.
+func accountResetRequestID(c credential, kind string, expiry, lastUsed float64) string {
+	digest := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%.0f\x00%.0f", c.Site, c.UID, c.Device, kind, expiry, lastUsed)))
+	digest[6] = (digest[6] & 0x0f) | 0x40
+	digest[8] = (digest[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", digest[:4], digest[4:6], digest[6:8], digest[8:10], digest[10:16])
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
@@ -29,6 +30,13 @@ type apiError struct {
 }
 
 func (e *apiError) Error() string {
+	message := strings.Join(strings.Fields(e.Message), " ")
+	if len(message) > 256 {
+		message = message[:256]
+	}
+	if message != "" {
+		return fmt.Sprintf("upstream error HTTP %d code %s: %s", e.Status, e.Code, message)
+	}
 	return fmt.Sprintf("upstream error HTTP %d code %s", e.Status, e.Code)
 }
 func apiCall(sender httpSender, method, target, auth, device string, extra http.Header, body any) (json.RawMessage, error) {

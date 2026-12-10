@@ -79,7 +79,7 @@ func TestAccountSessionResetUsesOfficialProtocol(t *testing.T) {
 			t.Fatal("wrong account reset headers")
 		}
 		if strings.HasSuffix(r.URL, "/status") {
-			return jsonReply(`{"available_five_hour_resets":[],"available_week_resets":[{"expire_at":4102444800}]}`), nil
+			return jsonReply(`{"available_five_hour_resets":[],"available_week_resets":[{"expire_at":1577836800000},{"expire_at":4102444800000}],"latest_week_reset_history":{"used_at":1796775995000}}`), nil
 		}
 		if strings.HasSuffix(r.URL, "/use") {
 			posts++
@@ -87,7 +87,7 @@ func TestAccountSessionResetUsesOfficialProtocol(t *testing.T) {
 			if err := json.Unmarshal(r.Body, &body); err != nil {
 				t.Fatal(err)
 			}
-			if body["reset_type"] != "WEEK" || len(body["idempotency_key"]) != 64 {
+			if body["reset_type"] != "WEEK" || len(body["idempotency_key"]) != 36 {
 				t.Fatal("wrong account reset body")
 			}
 			return jsonReply(`{"used":true}`), nil
@@ -125,5 +125,36 @@ func TestResetCardCountsMatchRedemptionEligibility(t *testing.T) {
 	}
 	if got := usableAccountResetCards([]accountResetCard{{Expires: float64(now.Add(time.Hour).Unix())}, {Expires: float64(now.Add(-time.Hour).Unix())}, {}}, now); got != 1 {
 		t.Fatalf("usable account cards=%d", got)
+	}
+}
+
+func TestAccountResetExpiryMilliseconds(t *testing.T) {
+	now := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	cards := []accountResetCard{{Expires: float64(now.Add(-time.Hour).UnixMilli())}, {Expires: float64(now.Add(time.Hour).UnixMilli())}, {Expires: float64(now.Add(-time.Hour).Unix())}, {Expires: float64(now.Add(time.Hour).Unix())}}
+	if got := usableAccountResetCards(cards, now); got != 2 {
+		t.Fatalf("usable cards = %d, want 2", got)
+	}
+}
+func TestAccountResetRequestID(t *testing.T) {
+	c := credential{Site: "zai", UID: "synthetic-user", Device: "synthetic-device", JWT: "old"}
+	id := accountResetRequestID(c, "WEEK", 4102444800, 1)
+	if len(id) != 36 || id[14] != '4' || !strings.Contains("89ab", string(id[19])) {
+		t.Fatalf("invalid UUID %q", id)
+	}
+	c.JWT = "refreshed"
+	if accountResetRequestID(c, "WEEK", 4102444800, 1) != id {
+		t.Fatal("JWT rotation changes idempotency key")
+	}
+	if accountResetRequestID(c, "WEEK", 4102444800, 2) == id {
+		t.Fatal("cards with same expiry share a consumed key")
+	}
+	if accountResetRequestID(c, "FIVE_HOUR", 4102444800, 1) == id {
+		t.Fatal("reset types share a key")
+	}
+}
+func TestAPIErrorIncludesParameterReason(t *testing.T) {
+	err := (&apiError{Status: 400, Code: "3001", Message: "Invalid request parameters."}).Error()
+	if !strings.Contains(err, "Invalid request parameters.") {
+		t.Fatal("upstream cause hidden")
 	}
 }
