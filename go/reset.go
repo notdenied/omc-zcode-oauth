@@ -94,10 +94,11 @@ func quotaReset(req pluginapi.QuotaResetRequest, sender httpSender) (pluginapi.Q
 		}
 		var quota struct {
 			Limits []struct {
-				Type       string `json:"type"`
-				Unit       int    `json:"unit"`
-				Percentage number `json:"percentage"`
-				Remaining  number `json:"remaining"`
+				Type       string  `json:"type"`
+				Unit       int     `json:"unit"`
+				Number     float64 `json:"number"`
+				Percentage number  `json:"percentage"`
+				Remaining  number  `json:"remaining"`
 			} `json:"limits"`
 		}
 		if err = json.Unmarshal(raw, &quota); err != nil {
@@ -108,16 +109,15 @@ func quotaReset(req pluginapi.QuotaResetRequest, sender httpSender) (pluginapi.Q
 			if q.Type == "CREDIT_LIMIT" && q.Remaining.Known {
 				exhausted = q.Remaining.Value <= 0
 			}
-			if (q.Type != "TOKENS_LIMIT" && q.Type != "CREDIT_LIMIT") || !exhausted {
+			window := codingPlanResetType(q.Type, q.Unit, q.Number)
+			if window == "" || !exhausted {
 				continue
 			}
-			if q.Unit == 6 {
+			if window == "WEEK" {
 				kind = "WEEK"
 				break
 			}
-			if q.Unit == 3 {
-				kind = "FIVE_HOUR"
-			}
+			kind = window
 		}
 		if kind == "" {
 			return pluginapi.QuotaResetResponse{}, fmt.Errorf("neither the 5-hour nor weekly quota is exhausted; no reset card was used")

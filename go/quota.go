@@ -21,6 +21,22 @@ func secondsTime(v number) string {
 func metric(k, label, unit string, value float64) pluginapi.QuotaMetric {
 	return pluginapi.QuotaMetric{Key: k, Label: label, Value: value, Unit: unit, Format: "number"}
 }
+
+// Rendering and automatic redemption must agree on which windows a card resets.
+func codingPlanResetType(limitType string, unit int, count float64) string {
+	if limitType != "TOKENS_LIMIT" && limitType != "CREDIT_LIMIT" {
+		return ""
+	}
+	switch {
+	case unit == 3 && (count == 5 || count == 0):
+		return "FIVE_HOUR"
+	case unit == 6 && (count == 1 || count == 0), unit == 4 && count == 7:
+		return "WEEK"
+	default:
+		return ""
+	}
+}
+
 func quotaFetch(req pluginapi.QuotaFetchRequest, sender httpSender) (pluginapi.QuotaFetchResponse, error) {
 	c, err := readCredential(req.StorageJSON)
 	if err != nil {
@@ -80,12 +96,12 @@ func quotaFetch(req pluginapi.QuotaFetchRequest, sender httpSender) (pluginapi.Q
 					case limit.Type == "TIME_LIMIT":
 						name = "MCP"
 						desc = "MCP usage; not a model limit"
-					case (limit.Type == "TOKENS_LIMIT" || limit.Type == "CREDIT_LIMIT") && limit.Unit == 3 && (limit.Number == 5 || limit.Number == 0):
+					case codingPlanResetType(limit.Type, limit.Unit, limit.Number) == "FIVE_HOUR":
 						// The vendor reports a percentage only, so the description
 						// names the window instead of inventing token totals.
 						name = "5h"
 						desc = "Coding Plan 5-hour window"
-					case (limit.Type == "TOKENS_LIMIT" || limit.Type == "CREDIT_LIMIT") && ((limit.Unit == 6 && (limit.Number == 1 || limit.Number == 0)) || (limit.Unit == 4 && limit.Number == 7)):
+					case codingPlanResetType(limit.Type, limit.Unit, limit.Number) == "WEEK":
 						name = "Weekly"
 						desc = "Coding Plan weekly window"
 					default:

@@ -63,6 +63,35 @@ func TestManualResetDoesNotSpendBeforeExhaustion(t *testing.T) {
 	}
 }
 
+func TestAutomaticResetUsesDisplayedCodingPlanWindow(t *testing.T) {
+	for _, tc := range []struct {
+		unit   int
+		number int
+		want   string
+	}{{3, 5, "FIVE_HOUR"}, {3, 0, "FIVE_HOUR"}, {6, 1, "WEEK"}, {6, 0, "WEEK"}, {4, 7, "WEEK"}, {3, 1, ""}, {6, 2, ""}, {4, 1, ""}} {
+		t.Run(fmt.Sprintf("unit=%d/number=%d", tc.unit, tc.number), func(t *testing.T) {
+			sender := &fakeSender{reply: func(r pluginapi.HTTPRequest) (pluginapi.HTTPResponse, error) {
+				if strings.Contains(r.URL, "/quota/limit") {
+					return jsonReply(fmt.Sprintf(`{"limits":[{"type":"CREDIT_LIMIT","unit":%d,"number":%d,"remaining":0}]}`, tc.unit, tc.number)), nil
+				}
+				if tc.want != "" && strings.Contains(r.URL, "customer-package-reset/list") {
+					return jsonReply(`{"fiveHourResets":[],"weekResets":[]}`), nil
+				}
+				t.Fatalf("unexpected request: %s %s", r.Method, r.URL)
+				return pluginapi.HTTPResponse{}, nil
+			}}
+			_, err := quotaReset(pluginapi.QuotaResetRequest{StorageJSON: storage(credential{Site: "zai", Device: "synthetic-device", Key: "synthetic-key"})}, sender)
+			want := "neither the 5-hour nor weekly quota is exhausted"
+			if tc.want != "" {
+				want = "no available " + tc.want + " reset card"
+			}
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("got %v, want %s", err, want)
+			}
+		})
+	}
+}
+
 func TestResetFalseSuccessEnvelopeIsRejected(t *testing.T) {
 	sender := &fakeSender{reply: func(r pluginapi.HTTPRequest) (pluginapi.HTTPResponse, error) {
 		return pluginapi.HTTPResponse{StatusCode: 200, Body: []byte(`{"code":200,"success":false,"msg":"rejected"}`)}, nil
